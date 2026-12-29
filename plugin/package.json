@@ -1,0 +1,7 @@
+{
+  "name": "canvas-timelapse",
+  "version": "1.0.0",
+  "description": "Records a timelapse of canvas edits, persisting across sessions",
+  "main": "main.js",
+  "generator-core-version": ">=3.0.0"
+}
