@@ -32,8 +32,8 @@ class Library {
     }
 
     // Returns the document's recording, opened and reserved until release(), or null.
-    async claim(info, jpeg) {
-        const recording = await this.find(info, jpeg);
+    async claim(info) {
+        const recording = await this.find(info);
         if (recording) {
             await recording.open();
             recording.inUse = true;
@@ -46,7 +46,7 @@ class Library {
         await recording.close();
     }
 
-    async find(info, jpeg) {
+    async find(info) {
         // An unsaved document has no identity to look up; it always starts fresh.
         if (!info.path) { return null; }
         const free = this.recordings.filter(r => !r.inUse);
@@ -54,13 +54,10 @@ class Library {
         const byPath = free.find(r => samePath(r.meta.path, info.path));
         if (byPath) { return byPath; }
 
-        // The file was moved or renamed outside Photoshop, or first saved while closing.
+        // The file was moved or renamed outside Photoshop.
         // Only consider recordings whose own file is gone, so copies don't steal a history.
         for (const r of free) {
             if (info.docId && r.meta.docId === info.docId && await fileIsGone(r)) { return r; }
-        }
-        for (const r of free) {
-            if (await fileIsGone(r) && await r.endsWith(jpeg)) { return r; }
         }
         return null;
     }
@@ -78,7 +75,7 @@ class Library {
         return recording;
     }
 
-    // A recording follows its live document, so after "Save As" it belongs to the new file.
+    // Ties a recording to a file.
     async assign(recording, info) {
         for (const other of this.recordings) {
             if (other !== recording && samePath(other.meta.path, info.path)) {

@@ -5,9 +5,7 @@ const path = require("path");
 
 const DEFAULTS = {
     enabled: true,
-    intervalMs: 2000,      // at most one frame per this much time, and only when something changed
     maxDimension: 1600,    // longest side of a frame, in pixels
-    maxFrames: 7200,       // when reached, every other frame is dropped and the rate halves
     fps: 30,               // of the exported video
     outputDir: path.join(os.homedir(), "Videos", "Photoshop Timelapses")
 };
@@ -24,14 +22,20 @@ module.exports = function loadSettings(file, logger) {
         }
     }
     const settings = Object.assign({}, DEFAULTS, saved);
-    ["intervalMs", "maxDimension", "maxFrames", "fps"].forEach(key => {
+    Object.keys(settings).forEach(key => { if (!(key in DEFAULTS)) { delete settings[key]; } });   // obsolete
+    ["maxDimension", "fps"].forEach(key => {
         if (!(settings[key] > 0)) { settings[key] = DEFAULTS[key]; }
     });
     settings.maxDimension = Math.round(settings.maxDimension);
-    settings.maxFrames = Math.max(settings.maxFrames, 10);
 
     const save = () => {
-        if (writable) { fs.writeFileSync(file, JSON.stringify(settings, null, 2)); }
+        if (!writable) { return; }
+        try {
+            fs.writeFileSync(file + ".tmp", JSON.stringify(settings, null, 2));
+            fs.renameSync(file + ".tmp", file);     // so a crash can't leave half a file
+        } catch (e) {
+            logger.error("Can't save settings.json: " + e.message);
+        }
     };
     return { settings, save };
 };

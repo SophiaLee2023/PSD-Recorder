@@ -3,27 +3,32 @@
 
 const TIMEOUT = 5 * 60 * 1000;   // commands queue up while a dialog is open in Photoshop
 
-/* Runs inside Photoshop (ExtendScript, ES3). Read-only: no history state, no dirty flag. */
+/* Runs inside Photoshop (ExtendScript, ES3). Read-only: no history state, no dirty flag.
+   If size is 0 it renders nothing, but looks up the file's id. That is too slow to do for every frame:
+   the metadata of old files can be huge. */
 /* global app, ActionDescriptor, stringIDToTypeID, executeAction, DialogModes */
-function snapshotJSX(id, size, wantDocId) {
+function snapshotJSX(id, size) {
     try {
+        var started = new Date().getTime();
         if (!app.documents.length || app.activeDocument.id !== id) { return "inactive"; }
         var doc = app.activeDocument, file = "", docId = "";
         try { file = doc.fullName.fsName; } catch (unsaved) {}
-        if (wantDocId) {
+        if (size) {
+            // Photoshop flattens, downscales and JPEG-encodes natively, then sends the bytes to us.
+            var d = new ActionDescriptor();
+            d.putInteger(stringIDToTypeID("documentID"), id);
+            d.putInteger(stringIDToTypeID("width"), size);
+            d.putInteger(stringIDToTypeID("height"), size);
+            d.putInteger(stringIDToTypeID("format"), 1);
+            executeAction(stringIDToTypeID("sendDocumentThumbnailToNetworkClient"), d, DialogModes.NO);
+        } else {
             try {
                 var m = /xmpMM:DocumentID(?:="|>)([^"<]+)/.exec(doc.xmpMetadata.rawData);
                 docId = m ? m[1] : "";
             } catch (noXmp) {}
         }
-        // Photoshop flattens, downscales and JPEG-encodes natively, then sends the bytes to us.
-        var d = new ActionDescriptor();
-        d.putInteger(stringIDToTypeID("documentID"), id);
-        d.putInteger(stringIDToTypeID("width"), size);
-        d.putInteger(stringIDToTypeID("height"), size);
-        d.putInteger(stringIDToTypeID("format"), 1);
-        executeAction(stringIDToTypeID("sendDocumentThumbnailToNetworkClient"), d, DialogModes.NO);
-        return ["ok", encodeURIComponent(doc.name), encodeURIComponent(file), encodeURIComponent(docId)].join("|");
+        return ["ok", encodeURIComponent(doc.name), encodeURIComponent(file), encodeURIComponent(docId),
+            started, new Date().getTime() - started].join("|");
     } catch (e) {
         return "error|" + e;
     }
@@ -36,7 +41,10 @@ function parseReply(text) {
     if (parts[0] === "error") { throw new Error(text); }
     if (parts[0] !== "ok") { return undefined; }
     const values = parts.slice(1).map(decodeURIComponent);
-    return { name: values[0], path: values[1] || null, docId: values[2] || null };
+    return {
+        name: values[0], path: values[1] || null, docId: values[2] || null,
+        started: Number(values[3]), cost: Number(values[4])
+    };
 }
 
 function extractJpeg(body) {
@@ -46,13 +54,19 @@ function extractJpeg(body) {
 }
 
 class Photoshop {
-    constructor(generator) {
+    constructor(generator, logger) {
         this.generator = generator;
+        this.logger = logger;
     }
 
-    // Resolves to { name, path, docId, jpeg }, or null if the document isn't the active one.
-    snapshot(id, size, wantDocId) {
-        const script = "(" + snapshotJSX + ")(" + [id, size, !!wantDocId].join(",") + ")";
+    // Like snapshot(), but with the file's id instead of a picture.
+    describe(id) {
+        return this.snapshot(id, 0);
+    }
+
+    // Resolves to { name, path, started, cost, jpeg }, or null if the document isn't the active one.
+    snapshot(id, size) {
+        const script = "(" + snapshotJSX + ")(" + [id, size].join(",") + ")";
         return new Promise((resolve, reject) => {
             // Private, but it is what getPixmap() uses: the public calls can't receive binary replies.
             const deferred = this.generator._sendJSXString(script, undefined, true);
@@ -77,7 +91,10 @@ class Photoshop {
                             timer = setTimeout(() => finish(new Error("Photoshop sent no image")), 15000);
                         }
                     }
-                    if (info && jpeg) { finish(null, Object.assign(info, { jpeg: jpeg })); }
+                    if (info && (jpeg || !size)) {
+                        if (jpeg) { this.logger.info("Frame rendered in " + info.cost + " ms"); }
+                        finish(null, Object.assign(info, { jpeg: jpeg }));
+                    }
                 } catch (e) {
                     finish(e);
                 }

@@ -1,5 +1,5 @@
 {
-  "name": "canvas-timelapse",
+  "name": "psd-recorder",
   "version": "1.0.0",
   "description": "Records a timelapse of canvas edits, persisting across sessions",
   "main": "main.js",

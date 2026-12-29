@@ -1,6 +1,6 @@
-// Usage: TimelapseEncoder.exe <frames.tlr> <output.mp4> [fps]
-// Turns a recording into an H.264 MP4 with Windows Media Foundation. Compiled by install.ps1 with the
-// C# 5 compiler that is part of Windows, so there is nothing to download.
+// Usage: Encoder.exe <frames.tlr> <output.mp4> [fps]
+// Turns a recording into an H.264 MP4 with Windows Media Foundation. C# 5, because it is built with the
+// compiler that is part of Windows.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -20,7 +20,7 @@ static class Program
     {
         if (args.Length < 2)
         {
-            Console.Error.WriteLine("Usage: TimelapseEncoder <frames.tlr> <output.mp4> [fps]");
+            Console.Error.WriteLine("Usage: Encoder <frames.tlr> <output.mp4> [fps]");
             return 2;
         }
         string partial = args[1] + ".partial.mp4";
@@ -36,7 +36,7 @@ static class Program
         }
         catch (Exception e)
         {
-            try { File.Delete(partial); } catch (IOException) { }
+            try { File.Delete(partial); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             Console.Error.WriteLine(e.Message);
             return 1;
         }
@@ -79,13 +79,8 @@ static class Program
 
             // The finished picture decides the video size; earlier crops are fitted into it.
             // H.264 needs even dimensions.
-            int width, height;
-            using (var ms = new MemoryStream(ReadJpeg(s, index[index.Count - 1])))
-            using (var last = new Bitmap(ms))
-            {
-                width = Math.Max(64, last.Width & ~1);
-                height = Math.Max(64, last.Height & ~1);
-            }
+            Size final = LastSize(s, index);
+            int width = Math.Max(64, final.Width & ~1), height = Math.Max(64, final.Height & ~1);
 
             using (var writer = new Mp4Writer(output, width, height, fps))
             {
@@ -108,11 +103,25 @@ static class Program
                     finally { loading.GetAwaiter().GetResult(); }   // unlike Wait(), keeps the original error
                     Batch swap = ready; ready = next; next = swap;
                 }
-                if (frame == null) throw new InvalidDataException("No frame could be decoded.");
                 for (int k = 0; k < fps * HoldSeconds; k++) writer.Write(frame);
                 writer.Finish();
             }
         }
+    }
+
+    // The size of the last frame that isn't corrupt.
+    static Size LastSize(Stream s, List<Record> index)
+    {
+        for (int i = index.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(ReadJpeg(s, index[i])))
+                using (var image = new Bitmap(ms)) return image.Size;
+            }
+            catch (ArgumentException) { }
+        }
+        throw new InvalidDataException("No frame could be decoded.");
     }
 
     // Reuses its NV12 buffers; a frame's buffer is only touched once its JPEG decoded successfully.

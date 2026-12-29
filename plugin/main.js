@@ -1,4 +1,5 @@
 "use strict";
+const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const spawn = require("child_process").spawn;
@@ -6,17 +7,34 @@ const files = require("./lib/files");
 const loadSettings = require("./lib/settings");
 const exportVideo = require("./lib/exporter");
 const Library = require("./lib/library");
+const Panel = require("./lib/panel");
 const Photoshop = require("./lib/photoshop");
 const Recorder = require("./lib/recorder");
+
+const SAVE_STATS = 60 * 1000;
 
 function explorer(args) {
     spawn("explorer.exe", args, { stdio: "ignore" }).on("error", () => {});
 }
 
+// Recordings and settings. Before the project was renamed, they were in CanvasTimelapse.
+function dataFolder(logger) {
+    const local = process.env.LOCALAPPDATA || os.homedir();
+    const folder = path.join(local, "PSDRecorder"), old = path.join(local, "CanvasTimelapse");
+    if (!fs.existsSync(folder) && fs.existsSync(old)) {
+        try {
+            fs.renameSync(old, folder);
+        } catch (e) {                   // in use: stay there for now, so nothing gets split up
+            logger.warn("Will move the recordings next time: " + e.message);
+            return old;
+        }
+    }
+    files.mkdirs(folder);
+    return folder;
+}
+
 exports.init = function (generator, config, logger) {
-    const root = process.env.CANVAS_TIMELAPSE_HOME ||
-        path.join(process.env.LOCALAPPDATA || os.homedir(), "CanvasTimelapse");
-    files.mkdirs(root);
+    const root = dataFolder(logger);
     const store = loadSettings(path.join(root, "settings.json"), logger);
     const settings = store.settings;
     store.save();
@@ -28,50 +46,54 @@ exports.init = function (generator, config, logger) {
         logError(e);
         if (warned) { return; }         // one dialog per session, the rest goes to the log
         warned = true;
-        generator.alert("Canvas Timelapse could not record a frame: " + e.message);
+        generator.alert("PSD Recorder could not record a frame: " + e.message);
     };
 
-    const photoshop = new Photoshop(generator);
+    const photoshop = new Photoshop(generator, logger);
     const library = new Library(path.join(root, "recordings"), logger);
     const recorder = new Recorder(photoshop, library, settings, captureFailed);
 
-    const menu = [
-        { id: "canvas-timelapse-toggle", label: "Timelapse: Record Canvas", checked: settings.enabled, run: toggle },
-        { id: "canvas-timelapse-export", label: "Timelapse: Export Video", checked: false, run: exportActive },
-        { id: "canvas-timelapse-folder", label: "Timelapse: Open Recordings Folder", checked: false,
-            run: () => explorer([library.root]) }
-    ];
+    let message = null;                 // the last thing the panel should tell: { text, error }
+    let exporting = false;
 
-    async function toggle() {
+    function toggle() {
         recorder.setEnabled(!settings.enabled);
         store.save();
-        await generator.toggleMenu(this.id, true, settings.enabled);
     }
 
-    async function exportActive() {
-        const recording = await recorder.flush(await photoshop.activeDocumentId());
-        if (recording === undefined) { return; }
-        if (recording === null) {
-            generator.alert("There is no timelapse for this document yet. It starts with the first edit.");
-            return;
+    async function exportActive(fps) {
+        if (exporting) { return; }
+        if (fps >= 1 && fps <= 60) {
+            settings.fps = Math.round(fps);         // remembered for the next export
+            store.save();
         }
-        if (recording.exporting) { return; }
-        recording.exporting = true;
+        exporting = true;
+        message = null;
+        panel.update();
         try {
-            explorer(["/select,", await exportVideo(recording, settings)]);
+            const recording = await recorder.flush(await photoshop.activeDocumentId());
+            if (recording === undefined) { throw new Error("could not capture the last edit"); }
+            if (recording === null) { throw new Error("this document has no recording yet"); }
+            const video = await exportVideo(recording, settings);
+            message = { text: "Saved " + path.basename(video) };
+            explorer(["/select,", video]);
         } catch (e) {
             logError(e);
-            generator.alert("Timelapse export failed: " + e.message);
+            message = { text: "Export failed: " + e.message, error: true };
         } finally {
-            recording.exporting = false;
+            exporting = false;
         }
     }
 
-    async function onMenu(event) {
-        const id = event && event.generatorMenuChanged && event.generatorMenuChanged.name;
-        const item = menu.find(m => m.id === id);
-        if (item) { await item.run(); }
-    }
+    const command = run => argument => Promise.resolve(argument).then(run).catch(logError).then(() => panel.update());
+    const panel = new Panel(
+        () => Object.assign({ recording: settings.enabled, fps: settings.fps, exporting: exporting, message: message }, recorder.status()),
+        new Map([
+            ["toggle", command(toggle)],
+            ["export", command(exportActive)],
+            ["folder", command(() => explorer([library.root]))]
+        ]), logger);
+    recorder.onChange = () => panel.update();
 
     // An exception escaping from here would take down Photoshop's whole Generator process.
     const listen = (event, handler) => {
@@ -80,13 +102,11 @@ exports.init = function (generator, config, logger) {
 
     async function start() {
         listen("imageChanged", event => recorder.imageChanged(event));
-        listen("generatorMenuChanged", onMenu);
-        listen("save", () => recorder.captureNow());
-        for (const item of menu) {
-            await generator.addMenuItem(item.id, item.label, true, item.checked);
-        }
+        listen("save", () => recorder.saved());
         // Documents that were already open, e.g. when Photoshop was started by opening a file.
         (await generator.getOpenDocumentIDs()).forEach(id => recorder.imageChanged({ id: id }));
+        panel.listen();
+        setInterval(() => recorder.saveAllStats(), SAVE_STATS);
     }
     start().catch(logError);
 };

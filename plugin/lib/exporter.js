@@ -3,7 +3,7 @@ const path = require("path");
 const execFile = require("util").promisify(require("child_process").execFile);
 const files = require("./files");
 
-const ENCODER = path.join(__dirname, "..", "TimelapseEncoder.exe");
+const ENCODER = path.join(__dirname, "..", "Encoder.exe");
 
 // Encodes a recording to MP4 and resolves to the video's path.
 module.exports = async function exportVideo(recording, settings) {

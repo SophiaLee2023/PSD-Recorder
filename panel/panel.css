@@ -1,0 +1,25 @@
+:root { --bg: #535353; --text: #f0f0f0; --button: rgba(255, 255, 255, .1); --hover: rgba(255, 255, 255, .18); }
+:root.light { --text: #1e1e1e; --button: rgba(0, 0, 0, .08); --hover: rgba(0, 0, 0, .15); }
+body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); font: 12px "Segoe UI", sans-serif;
+    cursor: default; user-select: none; }
+.name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dim { opacity: .75; }
+#status { white-space: pre-line; line-height: 1.45; }
+button { flex: 1; min-width: 76px; padding: 6px 4px; border: 0; border-radius: 3px; background: var(--button); color: inherit;
+    font: inherit; outline: none; }
+button:hover:enabled { background: var(--hover); }
+button:disabled { opacity: .4; }
+.main { width: 100%; margin: 10px 0 6px; }
+.row { display: flex; flex-wrap: wrap; margin: -3px; }
+.row button { margin: 3px; }
+.dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #999; }
+.recording .dot { background: #ff4b4b; }
+#message { margin-top: 10px; overflow-wrap: break-word; }
+#message.error { color: #ffb0a8; opacity: 1; }
+.light #message.error { color: #a01000; }
+#options { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--button); }
+#options .row { margin-top: 5px; }
+.field { display: flex; align-items: center; margin-bottom: 6px; }
+#fps-slider { flex: 1; min-width: 20px; margin: 0 8px; }
+#fps { width: 40px; margin-right: 4px; padding: 3px; border: 0; border-radius: 3px; background: var(--button); color: inherit;
+    font: inherit; }

@@ -11,6 +11,7 @@ const access = promisify(fs.access);
 
 function mkdirs(dir) {
     if (fs.existsSync(dir)) { return; }
+    if (path.dirname(dir) === dir) { throw new Error("the drive " + dir + " is not available"); }
     mkdirs(path.dirname(dir));
     fs.mkdirSync(dir);
 }
